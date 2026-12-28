@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>codex-security</ToolCommandName>
+    <AssemblyName>codex-security</AssemblyName>
+    <PackageId>Incursa.OpenAI.CodexSecurity.Cli</PackageId>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Incursa.OpenAI.CodexSecurity/Incursa.OpenAI.CodexSecurity.csproj" />
+  </ItemGroup>
+</Project>

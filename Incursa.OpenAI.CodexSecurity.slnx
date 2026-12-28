@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Incursa.OpenAI.CodexSecurity.Cli/Incursa.OpenAI.CodexSecurity.Cli.csproj" />
+    <Project Path="src/Incursa.OpenAI.CodexSecurity.Extensions/Incursa.OpenAI.CodexSecurity.Extensions.csproj" />
+    <Project Path="src/Incursa.OpenAI.CodexSecurity/Incursa.OpenAI.CodexSecurity.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Incursa.OpenAI.CodexSecurity.Tests/Incursa.OpenAI.CodexSecurity.Tests.csproj" />
+  </Folder>
+</Solution>
