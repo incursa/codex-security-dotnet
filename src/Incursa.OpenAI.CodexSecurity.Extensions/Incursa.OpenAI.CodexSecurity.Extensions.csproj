@@ -1,4 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <Description>Register Codex Security clients and configure scan options with Microsoft.Extensions.DependencyInjection.</Description>
+    <PackageTags>codex;security;openai;dotnet;dependency-injection;options</PackageTags>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Incursa.OpenAI.CodexSecurity/Incursa.OpenAI.CodexSecurity.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />

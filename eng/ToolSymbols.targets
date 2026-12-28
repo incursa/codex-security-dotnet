@@ -1,0 +1,32 @@
+<Project>
+  <!-- Keep the tool's portable PDBs alongside the same embedded-symbol DLLs shipped in the libraries. -->
+  <UsingTask TaskName="ExtractToolSymbols" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Assemblies ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Reference Include="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/tools/net472/System.Reflection.Metadata.dll" />
+      <Reference Include="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/tools/net472/System.Collections.Immutable.dll" />
+      <Using Namespace="System.Reflection.PortableExecutable" />
+      <Using Namespace="System.IO.Compression" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        foreach (var assembly in Assemblies)
+        {
+            var path = assembly.ItemSpec;
+            using var stream = File.OpenRead(path);
+            using var image = new PEReader(stream);
+            var entry = image.ReadDebugDirectory().Single(e => e.Type == DebugDirectoryEntryType.EmbeddedPortablePdb);
+            // Embedded portable PDBs have an eight-byte header before the deflate stream.
+            stream.Position = entry.DataPointer + 8;
+            using var symbols = new DeflateStream(stream, CompressionMode.Decompress);
+            using var output = File.Create(Path.ChangeExtension(path, ".pdb"));
+            symbols.CopyTo(output);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="IncludeToolSymbols" BeforeTargets="PackTool" Condition="'$(DebugType)' == 'embedded'">
+    <ExtractToolSymbols Assemblies="$(PublishDir)$(TargetFileName);$(PublishDir)Incursa.OpenAI.CodexSecurity.dll" />
+  </Target>
+</Project>
