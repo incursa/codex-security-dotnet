@@ -16,10 +16,13 @@ After NuGet restore, the complete test suite runs offline with temporary files
 and local transports. It requires no service credentials.
 
 ```sh
-dotnet build -c Release
+dotnet restore Incursa.OpenAI.CodexSecurity.slnx --configfile NuGet.config
+dotnet build -c Release --no-restore
 dotnet test -c Release --no-build
 ./cs help
 ```
+
+See [NuGet release qualification](https://github.com/incursa/codex-security-dotnet/blob/main/docs/release-process.md) for package and consumer checks.
 
 | Project | Purpose |
 | --- | --- |

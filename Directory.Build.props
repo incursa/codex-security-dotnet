@@ -5,7 +5,16 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <DebugType>embedded</DebugType>
     <VersionPrefix>0.17.0</VersionPrefix>
+    <VersionSuffix Condition="'$(GITHUB_ACTIONS)' == 'true'">ci.$(GITHUB_RUN_ID).$(GITHUB_RUN_ATTEMPT)</VersionSuffix>
+    <RepositoryUrl>https://github.com/incursa/codex-security-dotnet</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PackageReleaseNotes>$(RepositoryUrl)/blob/main/docs/release-process.md</PackageReleaseNotes>
     <Authors>Incursa</Authors>
     <Company>Incursa</Company>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>

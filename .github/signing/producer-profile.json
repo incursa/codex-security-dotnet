@@ -1,0 +1,63 @@
+{
+  "repository": "incursa/codex-security-dotnet",
+  "workflow": ".github/workflows/nuget-release.yml",
+  "job": "construct-nuget",
+  "authors": "Incursa",
+  "packages": [
+    {
+      "id": "Incursa.OpenAI.CodexSecurity",
+      "project": "src/Incursa.OpenAI.CodexSecurity/Incursa.OpenAI.CodexSecurity.csproj",
+      "members": [
+        {
+          "path": "lib/net10.0/Incursa.OpenAI.CodexSecurity.dll",
+          "framework": "net10.0",
+          "assembly": "Incursa.OpenAI.CodexSecurity",
+          "role": "library"
+        }
+      ],
+      "assets": [
+        "LICENSE",
+        "NOTICE.md"
+      ]
+    },
+    {
+      "id": "Incursa.OpenAI.CodexSecurity.Extensions",
+      "project": "src/Incursa.OpenAI.CodexSecurity.Extensions/Incursa.OpenAI.CodexSecurity.Extensions.csproj",
+      "members": [
+        {
+          "path": "lib/net10.0/Incursa.OpenAI.CodexSecurity.Extensions.dll",
+          "framework": "net10.0",
+          "assembly": "Incursa.OpenAI.CodexSecurity.Extensions",
+          "role": "library"
+        }
+      ],
+      "assets": [
+        "LICENSE",
+        "NOTICE.md"
+      ]
+    },
+    {
+      "id": "Incursa.OpenAI.CodexSecurity.Cli",
+      "project": "src/Incursa.OpenAI.CodexSecurity.Cli/Incursa.OpenAI.CodexSecurity.Cli.csproj",
+      "members": [
+        {
+          "path": "tools/net10.0/any/codex-security.dll",
+          "framework": "net10.0",
+          "assembly": "codex-security",
+          "role": "tool"
+        },
+        {
+          "path": "tools/net10.0/any/Incursa.OpenAI.CodexSecurity.dll",
+          "framework": "net10.0",
+          "assembly": "Incursa.OpenAI.CodexSecurity",
+          "role": "library"
+        }
+      ],
+      "assets": [
+        "LICENSE",
+        "NOTICE.md"
+      ]
+    }
+  ],
+  "repository_id": 1515659735
+}
