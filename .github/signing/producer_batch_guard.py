@@ -19,6 +19,7 @@ VERSION_INPUTS = {
     "588fa26f7adbc61ec4b560cb2b893be1a195af480b8ef95ea3780ea9190c3a79": "package_version",
     "8628c054b3ebc920473ab246e91177921ca9e07dd4c8ee1e8608a6957ed4a5b3": "version",
     "1bbbf1eed6c6c0d45740467d85219ff9433433abcf23ee5b38ab93b17e547518": "package_version",
+    "41a4c244e75f9ece5124b7deed1c3ab99662029759a79fb9e7210fa86f53625e": "package_version",
 }
 
 
@@ -41,6 +42,7 @@ def validate_items(profile, manifest, version):
 
 def check_archive(data, profile, version, destination, env):
     require(0 < len(data) <= guard.MAX_BYTES and sha(data) == env["SOURCE_DIGEST"], "Candidate ZIP mismatch")
+    digest(profile)
     packages = {p["id"]: p for p in profile["packages"]}
     expected = [f"{identity}.{version}.nupkg" for identity in packages]
     with ZipFile(io.BytesIO(data)) as archive:
@@ -58,8 +60,8 @@ def check_archive(data, profile, version, destination, env):
             identity = item["metadata"]["packageId"]
             payload = archive.read(item["file"])
             require(sha(payload) == item["sha256"], "Wrong package digest")
-            frameworks = [m["framework"] for m in packages[identity]["members"]]
-            guard.check_package(payload, dict(identity=identity, frameworks=frameworks), version)
+            paths = {m["path"] for m in packages[identity]["members"]}
+            guard.check_package(payload, dict(identity=identity), version, members=paths)
 
 
 def valid_version(version, private):
