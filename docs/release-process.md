@@ -1,6 +1,9 @@
 # NuGet release qualification
 
-**Unsigned qualification is available. Signed promotion is blocked pending central registration and tool support.**
+The producer checks recognize this repository's registered
+[ownership record](../.github/signing/producer-profile.json) and validate both
+library and `DotnetTool` layouts. Publication still requires separate central
+review, signing verification and approval.
 
 All three packages target .NET 10 and share one version and source commit.
 
@@ -62,25 +65,20 @@ and profile hashes, binds the package bytes to the qualified hashes, uploads
 one candidate and attests its ZIP. Successful guard readback is required
 before any handoff to central review. The producer has no publication step.
 
-The offline tests simulate artifact transport and run the complete candidate
-builder. They check the manifest, qualified bytes and rejection of substituted
-inputs. Two expected failures describe the current central guard behavior.
+The batch guard rejects unreviewed ownership records before downloading the
+candidate. It checks each package's embedded ID and version and requires
+exactly the DLL paths listed in the record. Every DLL must be nonempty.
+For the CLI, this includes both `codex-security.dll` (role `tool`) and
+`Incursa.OpenAI.CodexSecurity.dll` (role `library`) under `tools/net10.0/any/`.
 
-1. `producer_batch_guard.py` rejects the canonical profile digest with
-   `Unreviewed batch ownership record` before any readback request.
-2. The separate archive check reaches the library-only DLL rule. Both
-   libraries pass individually. The tool fails with `Missing or unexpected assembly`
-   because its entry point and bundled library live under `tools/`.
-
-The proposed [ownership record](../.github/signing/producer-profile.json)
-uses role `tool` for the entry assembly and `library` for the bundled core.
-Central review must cover these roles, both tool paths, the `package_version`
-input, and the repository, revision and version authorized for promotion.
-When reviewed guards support the profile, refresh their pinned copies and
-hashes and replace the expected failures with successful readback tests.
-The handoff binding is SHA-256 of the profile serialized with Python
+The offline tests simulate artifact transport through construction and
+readback of the full batch. They verify the qualified bytes, manifest,
+promotion mode, public destination, profile binding and requested version.
+The binding is SHA-256 of the ownership record serialized with Python
 `json.dumps(profile, sort_keys=True, separators=(",", ":")).encode()`.
 
+Central review must cover both tool paths and roles, the `package_version`
+input, and the repository, revision and version authorized for promotion.
 Keep the batch intact. Signing must cover both copies of core, the Extensions
 DLL and the tool entry assembly before the final package signatures. Verify
 the signed outputs and repeat consumer checks against the final bytes.

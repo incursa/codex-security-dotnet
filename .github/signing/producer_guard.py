@@ -67,7 +67,7 @@ def dispatch(policy, event, env):
     return version, destination
 
 
-def check_package(data, policy, version):
+def check_package(data, policy, version, *, members=None):
     identity = policy["identity"]
     with ZipFile(io.BytesIO(data)) as z:
         entries = z.infolist()
@@ -75,7 +75,7 @@ def check_package(data, policy, version):
         require(1 <= len(entries) <= 512 and sum(i.file_size for i in entries) <= MAX_BYTES
                 and len({name.casefold() for name in names}) == len(entries)
                 and all(name.casefold() != ".signature.p7s" for name in names), "Unexpected package layout")
-        targets = {f"lib/{tfm}/{identity}.dll" for tfm in policy["frameworks"]}
+        targets = members if members is not None else {f"lib/{tfm}/{identity}.dll" for tfm in policy["frameworks"]}
         require({n for n in names if n.lower().endswith(".dll")} == targets
                 and all(z.getinfo(n).file_size > 0 for n in targets), "Missing or unexpected assembly")
         spec, = [i for i in entries if i.filename.lower().endswith(".nuspec")]

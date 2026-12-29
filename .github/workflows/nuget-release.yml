@@ -134,8 +134,8 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check --strict <<'SUMS'
-          d973c121ac349b3bd5c93f6bad8a47ede5f831e36707ff364e8bee8121cee269  .github/signing/producer_guard.py
-          8f2a6a8e749f8fd01024e775a31589f4e220e55522e38b91a32f106aa058e6f1  .github/signing/producer_batch_guard.py
+          487eca4dc0110cce6bed345e611ab78abdcb878a69e80ef980a4454bf7bc121b  .github/signing/producer_guard.py
+          55b1764c5d3007ab398298e58dd53e1f7e59c428de8b470676f7207dbce8b295  .github/signing/producer_batch_guard.py
           f8a951b1ecc1d97cb9a63270f68ed04ce612628e4808b435907581d2110404ce  .github/signing/producer-profile.json
           SUMS
       - name: Bind the qualified payloads to this run

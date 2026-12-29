@@ -7,7 +7,8 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 SIGNING = Path(__file__).resolve().parents[1] / ".github/signing"
@@ -30,6 +31,11 @@ def archive(files):
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def unpack(payload):
+    with ZipFile(io.BytesIO(payload)) as bundle:
+        return {name: bundle.read(name) for name in bundle.namelist()}
 
 
 class BatchTests(unittest.TestCase):
@@ -93,13 +99,33 @@ class BatchTests(unittest.TestCase):
                 raise
         return {path.name: path.read_bytes() for path in (root / "candidate").iterdir()}
 
-    def check_archive(self, files):
+    def check_archive(self, files, profile=PROFILE):
         data = archive(files)
-        BATCH["check_archive"](data, PROFILE, self.version, "public", self.env | dict(SOURCE_DIGEST=sha(data)))
+        BATCH["check_archive"](data, profile, self.version, "public", self.env | dict(SOURCE_DIGEST=sha(data)))
+
+    def readback(self, files):
+        data = archive(files)
+        record = self.record("candidate-nuget-123-1", data)
+        endpoint = f"repos/{REPO}/actions/artifacts/456"
+        with patch.object(BATCH["guard"], "api", side_effect=[json.dumps(record).encode(), data]) as api:
+            result = BATCH["candidate"](PROFILE, self.event, self.env | dict(SOURCE_DIGEST=sha(data)))
+        self.assertEqual(api.call_args_list, [call(endpoint), call(endpoint + "/zip")])
+        return result
+
+    def assert_rejected_package(self, files, name, entries, message):
+        payload = archive(entries)
+        manifest = json.loads(files[MANIFEST])
+        item, = [item for item in manifest["artifacts"] if item["file"] == name]
+        item["sha256"] = sha(payload)
+        with self.assertRaisesRegex(ValueError, message):
+            self.readback(files | {name: payload, MANIFEST: json.dumps(manifest)})
 
     def test_public_candidate_preserves_qualified_bytes_and_source(self):
         files = self.prepare()
+        self.check_archive(files)
         manifest = json.loads(files.pop(MANIFEST))
+        identities = {"Incursa.OpenAI.CodexSecurity", "Incursa.OpenAI.CodexSecurity.Extensions", CLI}
+        self.assertEqual(set(files), {f"{identity}.{self.version}.nupkg" for identity in identities})
         self.assertEqual(files, self.files)
         self.assertEqual(manifest["sourceRepository"], "incursa/codex-security-dotnet")
         self.assertEqual(manifest["sourceCommitSha"], self.commit)
@@ -112,14 +138,23 @@ class BatchTests(unittest.TestCase):
         self.assertEqual({item["file"]: item["sha256"] for item in manifest["artifacts"]},
                          json.loads(self.env["QUALIFIED"]))
 
-    def test_readback_stops_before_download_until_central_registration(self):
-        data = archive(self.prepare())
+    def test_public_candidate_readback_binds_the_reviewed_batch(self):
+        result = self.readback(self.prepare())
+        binding = sha(json.dumps(PROFILE, sort_keys=True, separators=(",", ":")).encode())
+        self.assertEqual(result, dict(mode="request-signed-promotion", destination="public",
+                                      profile=binding, version=self.version))
+
+    def test_unreviewed_profile_rejected_before_download_and_by_archive_check(self):
+        files = self.prepare()
+        profile = PROFILE | {"authors": "changed"}
         with patch.object(BATCH["guard"], "api") as api:
             with self.assertRaisesRegex(ValueError, "^Unreviewed batch ownership record$"):
-                BATCH["candidate"](PROFILE, self.event, self.env | dict(SOURCE_DIGEST=sha(data)))
+                BATCH["candidate"](profile, self.event, self.env | dict(SOURCE_DIGEST=sha(archive(files))))
             api.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "^Unreviewed batch ownership record$"):
+            self.check_archive(files, profile)
 
-    def test_library_guard_accepts_libraries_but_rejects_dotnet_tool(self):
+    def test_omitting_members_retains_library_only_behavior(self):
         files = self.prepare()
         for package in PROFILE["packages"]:
             identity = package["id"]
@@ -133,8 +168,40 @@ class BatchTests(unittest.TestCase):
                         BATCH["guard"].check_package(payload, policy, self.version)
                 else:
                     BATCH["guard"].check_package(payload, policy, self.version)
-        with self.assertRaisesRegex(ValueError, "^Missing or unexpected assembly$"):
-            self.check_archive(files)
+
+    def test_wrong_assemblies_rejected_with_matching_digests(self):
+        files = self.prepare()
+        for name, payload in self.files.items():
+            entries = unpack(payload)
+            message = "^Missing or unexpected assembly$"
+            with self.subTest(package=name, unexpected=True):
+                self.assert_rejected_package(files, name, entries | {"extra.DLL": b"extra"}, message)
+            for path in entries:
+                if not path.lower().endswith(".dll"):
+                    continue
+                missing = entries.copy()
+                assembly = missing.pop(path)
+                folder = "lib/net10.0" if path.startswith("tools/") else "tools/net10.0/any"
+                misplaced = f"{folder}/{Path(path).name}"
+                for change, modified in (("missing", missing), ("empty", entries | {path: b""}),
+                                         ("misplaced", missing | {misplaced: assembly})):
+                    with self.subTest(package=name, path=path, change=change):
+                        self.assert_rejected_package(files, name, modified, message)
+
+    def test_signed_or_misidentified_packages_rejected_with_matching_digests(self):
+        files = self.prepare()
+        for name, payload in self.files.items():
+            entries = unpack(payload)
+            with self.subTest(package=name, signed=True):
+                self.assert_rejected_package(files, name, entries | {".signature.p7s": b"fixture"},
+                                             "^Unexpected package layout$")
+            spec, = [path for path in entries if path.lower().endswith(".nuspec")]
+            for field in ("id", "version"):
+                with self.subTest(package=name, field=field):
+                    root = ElementTree.fromstring(entries[spec])
+                    root.find("{*}metadata/{*}" + field).text += "-changed"
+                    self.assert_rejected_package(files, name, entries | {spec: ElementTree.tostring(root)},
+                                                 "^Embedded release identity mismatch$")
 
     def test_unqualified_bytes_or_intent_cannot_enter_the_batch(self):
         for change in (dict(SIGNED_ONLY="false"), dict(PROMOTION="false"), dict(SIGN_ONLY="true"),
@@ -148,8 +215,7 @@ class BatchTests(unittest.TestCase):
 
     def test_already_signed_inputs_are_rejected_even_with_matching_evidence(self):
         for name, payload in self.files.items():
-            with ZipFile(io.BytesIO(payload)) as bundle:
-                data = archive({n: bundle.read(n) for n in bundle.namelist()} | {".signature.p7s": b"fixture"})
+            data = archive(unpack(payload) | {".signature.p7s": b"fixture"})
             hashes = json.loads(self.env["QUALIFIED"]) | {name: sha(data)}
             with (self.subTest(package=name), patch.dict(self.files, {name: data}),
                   patch.dict(self.env, QUALIFIED=json.dumps(hashes)), self.assertRaisesRegex(ValueError, "signed")):
@@ -168,11 +234,8 @@ class BatchTests(unittest.TestCase):
         for name in self.files:
             with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Unexpected request contents"):
                 self.check_archive({key: value for key, value in files.items() if key != name})
-            # Exercise the digest check before the library-only guard sees the tool.
-            manifest = json.loads(files[MANIFEST])
-            manifest["artifacts"].sort(key=lambda item: item["file"] != name)
             with self.subTest(replaced=name), self.assertRaisesRegex(ValueError, "Wrong package digest"):
-                self.check_archive(files | {name: b"other bytes", MANIFEST: json.dumps(manifest)})
+                self.check_archive(files | {name: b"other bytes"})
 
     def test_wrong_source_or_intent_rejected_by_archive_check(self):
         files = self.prepare()
@@ -191,5 +254,5 @@ if __name__ == "__main__":
     BatchTests.package_dir = args.packages
     BatchTests.version = args.version
     BatchTests.commit = args.commit
-    print("Offline qualification only. Expect unregistered ownership and unsupported tool layout.", flush=True)
+    print("Offline qualification of the three-package batch, including library and DotnetTool readback.", flush=True)
     unittest.main(argv=[__file__])
