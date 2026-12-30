@@ -145,7 +145,8 @@ public sealed class LocalAnalysisTests
     {
         using var files = new Workspace();
         var store = new LocalFindingsStore(files.Root);
-        var inserts = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => store.InsertAsync("repo", Workspace.Document)));
+        var inserts = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
+            new LocalFindingsStore(files.Root).InsertAsync("repo", Workspace.Document)));
         Assert.Equal(1, inserts.Sum());
         var record = Assert.Single(await new LocalFindingsStore(files.Root).ListAsync("repo"));
         Assert.Equal(RecordHash.Compute(Workspace.Sample), record.Sha256);
@@ -153,6 +154,7 @@ public sealed class LocalAnalysisTests
         Assert.Empty(await store.ListAsync("repo", 1));
         var path = Directory.GetFiles(files.Root, "*.json", SearchOption.AllDirectories).Single();
         files.Write(path, SecurityJson.Serialize(record with { Sha256 = "wrong" }));
+        await Assert.ThrowsAsync<ContractValidationException>(() => store.InsertAsync("repo", Workspace.Document));
         await Assert.ThrowsAsync<ContractValidationException>(() => store.ListAsync("repo"));
     }
 

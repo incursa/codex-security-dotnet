@@ -13,6 +13,7 @@
 // limitations under the License.
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -35,6 +36,28 @@ public enum ImportFormat
 
 public static class ExternalFindings
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    public static async Task<FindingsDocument> ImportFileAsync(string path, ImportFormat format = ImportFormat.Auto,
+        CancellationToken cancellationToken = default)
+    {
+        var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
+        Encoding encoding = bytes switch
+        {
+            [0xff, 0xfe, ..] => new UnicodeEncoding(false, true, true),
+            [0xfe, 0xff, ..] => new UnicodeEncoding(true, true, true),
+            _ => StrictUtf8,
+        };
+        try
+        {
+            return Import(encoding.GetString(bytes), format);
+        }
+        catch (DecoderFallbackException ex)
+        {
+            throw new ContractValidationException($"Scanner report is not valid {encoding.WebName}.", ex);
+        }
+    }
+
     public static FindingsDocument Import(string json, ImportFormat format = ImportFormat.Auto, string? scanId = null)
     {
         try
@@ -301,10 +324,17 @@ public static class ExternalFindings
             {
                 var package = item.Text("packageName") ?? item.Required("name");
                 var fixes = item.Get("fixedIn").Items(true).Select(v => v.ToString()).ToArray();
-                yield return Create("snyk", null, item.Required("id"), item.Required("title"), item.Text("description"),
+                var id = item.Required("id");
+                var identifiers = item.Get("identifiers");
+                var advisoryIds = new[] { "CVE", "GHSA" }.Select(key => identifiers.Get(key))
+                    .Where(values => values.ValueKind == JsonValueKind.Array)
+                    .SelectMany(values => values.EnumerateArray())
+                    .Where(value => value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()))
+                    .Select(value => value.GetString()!).Prepend(id).Distinct(StringComparer.Ordinal).ToArray();
+                yield return Create("snyk", null, id, item.Required("title"), item.Text("description"),
                     item.Text("severity"), OptionalPath(project.Text("displayTargetFile") ?? project.Text("targetFile")),
                     fixes.Length == 0 ? null : $"Update {package} to {string.Join(", ", fixes)}.",
-                    item.Score("cvssScore"), item.Get("identifiers").Get("CWE"), package, item.Text("version"));
+                    item.Score("cvssScore"), identifiers.Get("CWE"), package, item.Text("version"), advisoryIds);
             }
         }
     }
@@ -314,6 +344,12 @@ public static class ExternalFindings
         var nodes = root.Get("data").Get("vulnerabilityFindings").Get("nodes");
         foreach (var item in nodes.HasValue() ? nodes.Items() : Rows(root, "findings"))
         {
+            if (item.Has("source_finding_id"))
+            {
+                yield return ExternalItem(item, "wiz");
+                continue;
+            }
+
             var asset = item.Get("vulnerableAsset");
             asset.Required("id");
             if (item.Text("detectionMethod") == "EXTERNAL_NETWORK_SCAN")
@@ -327,38 +363,152 @@ public static class ExternalFindings
             var version = item.Text("fixedVersion");
             yield return Create("wiz", item.Required("id"), item.Required("name"), item.Text("title") ?? package + " " + item.Required("name"),
                 item.Text("description"), item.Text("vendorSeverity") ?? item.Text("severity"), OptionalPath(path),
-                version == null ? null : $"Update {package} to {version}.", package: package, installed: item.Text("version"));
+                version == null ? null : $"Update {package} to {version}.", package: package, installed: item.Text("version"),
+                repositoryUrl: WizRepository(asset));
         }
+    }
+
+    private static string? WizEvidenceRepository(JsonElement source)
+    {
+        var native = WizRepository(source.Get("vulnerableAsset"));
+        if (source.Text("format") != "wiz-code-vulnerability-csv")
+        {
+            return native;
+        }
+
+        var row = source.Get("row");
+        if (native != null || !string.Equals(row.Text("CloudPlatform")?.Trim(), "github", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ContractValidationException("Expected a single Wiz GitHub repository source.");
+        }
+
+        return WizRepositoryUrl(row.Required("CloudProviderURL"), true, requireTree: true);
+    }
+
+    private static string? WizRepository(JsonElement asset)
+    {
+        var github = asset.Text("nativeType") == "github#repositoryBranch";
+        if ((!github && asset.Text("type") != "REPOSITORY_BRANCH") || !asset.Has("cloudProviderURL"))
+        {
+            return null;
+        }
+
+        return WizRepositoryUrl(asset.Required("cloudProviderURL"),
+            github || string.Equals(asset.Text("cloudPlatform")?.Trim(), "github", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string WizRepositoryUrl(string raw, bool github, bool requireTree = false)
+    {
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")
+            || raw.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == '\\') || url.UserInfo.Length != 0)
+        {
+            throw new ContractValidationException("Invalid Wiz repository URL.");
+        }
+
+        if (!github && url.Host != "github.com" && !url.Host.EndsWith(".ghe.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return raw;
+        }
+
+        // Inspect the original path before URI normalization removes dot segments or explicit ports.
+        var parts = raw.Split('?', '#')[0].Split('/', 6);
+        if (parts.Length < 5 || parts[2].Contains('@') || !ValidRepositorySegment(parts[3]) || !ValidRepositorySegment(parts[4]))
+        {
+            throw new ContractValidationException("Invalid Wiz GitHub repository URL.");
+        }
+
+        var suffix = parts.Length == 6 ? parts[5] : string.Empty;
+        var tree = suffix.StartsWith("tree/", StringComparison.Ordinal);
+        if (requireTree && !tree)
+        {
+            throw new ContractValidationException("Expected a Wiz GitHub repository branch.");
+        }
+
+        if (suffix.Length > 0)
+        {
+            var path = tree ? suffix[5..] : suffix;
+            var decoded = DecodePath(path);
+            if (decoded.EndsWith('/'))
+            {
+                decoded = decoded[..^1];
+            }
+
+            if (decoded.Split('/').Any(segment => segment is "" or "." or ".."))
+            {
+                throw new ContractValidationException("Invalid Wiz repository branch path.");
+            }
+        }
+
+        return string.Join('/', parts.Take(5));
+    }
+
+    private static bool ValidRepositorySegment(string value)
+    {
+        var segment = DecodePath(value);
+        var name = segment.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? segment[..^4] : segment;
+        return name is not ("" or "." or "..") && segment.Trim() == segment
+            && segment.IndexOfAny(['/', '?', '#']) < 0 && !Regex.IsMatch(segment, "%[0-9a-fA-F]{2}");
+    }
+
+    private static string DecodePath(string path)
+    {
+        if (Regex.IsMatch(path, "%(?![0-9a-fA-F]{2})"))
+        {
+            throw new ContractValidationException("Invalid Wiz repository escape.");
+        }
+
+        string decoded;
+        try
+        {
+            decoded = Regex.Replace(path, "(?:%[0-9a-fA-F]{2})+", match =>
+                StrictUtf8.GetString(Convert.FromHexString(match.Value.Replace("%", string.Empty))));
+        }
+        catch (DecoderFallbackException ex)
+        {
+            throw new ContractValidationException("Invalid Wiz repository path encoding.", ex);
+        }
+
+        if (decoded.Any(c => char.IsControl(c) || c == '\\'))
+        {
+            throw new ContractValidationException("Invalid Wiz repository path encoding.");
+        }
+
+        return decoded;
     }
 
     private static IEnumerable<Finding> External(JsonElement root)
     {
-        foreach (var item in Rows(root, "items"))
-        {
-            var evidence = item.Get("evidence");
-            var details = evidence.Get("details");
-            var package = evidence.Get("packages").Items(true).FirstOrDefault();
-            var locations = evidence.Get("locations").Items(true).Select(l =>
-                Location(l.Required("path"), l.Number("line") ?? l.Number("start_line"), l.Number("end_line"))).ToArray();
-            if (locations.Length == 0)
-            {
-                locations = OptionalPath(package.Text("manifest_path"));
-            }
+        var provider = root.Get("source").Text("provider") ?? "external";
+        return Rows(root, "items").Select(item => ExternalItem(item, provider));
+    }
 
-            var finding = Create(root.Get("source").Text("provider") ?? "external", item.Required("source_finding_id"),
-                details.Get("rule").Text("id") ?? evidence.Text("rule_id") ?? "external",
-                evidence.Required("title"), evidence.Text("description"), evidence.Text("severity"), locations,
-                details.Text("remediation_instructions") ?? evidence.Text("remediation"),
-                weaknesses: details.Has("weakness_ids") ? details.Get("weakness_ids") : evidence.Get("weakness_ids"),
-                package: package.Text("name"), installed: package.Text("installed_version"));
-            finding.Extensions!["evidence"] = evidence;
-            yield return finding;
+    private static Finding ExternalItem(JsonElement item, string provider)
+    {
+        var evidence = item.Get("evidence");
+        var details = evidence.Get("details");
+        var package = evidence.Get("packages").Items(true).FirstOrDefault();
+        var locations = evidence.Get("locations").Items(true).Select(l =>
+            Location(l.Required("path"), l.Number("line") ?? l.Number("start_line"), l.Number("end_line"))).ToArray();
+        if (locations.Length == 0)
+        {
+            locations = OptionalPath(package.Text("manifest_path"));
         }
+
+        var finding = Create(provider, item.Required("source_finding_id"),
+            details.Get("rule").Text("id") ?? evidence.Text("rule_id") ?? "external",
+            evidence.Required("title"), evidence.Text("description"), evidence.Text("severity"), locations,
+            details.Text("remediation_instructions") ?? evidence.Text("remediation"),
+            weaknesses: details.Has("weakness_ids") ? details.Get("weakness_ids") : evidence.Get("weakness_ids"),
+            package: package.Text("name"), installed: package.Text("installed_version"),
+            repositoryUrl: provider == "wiz" ? WizEvidenceRepository(evidence.Get("source_data")) : null);
+        finding.Extensions!["evidence"] = evidence;
+        return finding;
     }
 
     private static Finding Create(string source, string? externalId, string rule, string title, string? message,
         string? severity, FindingLocation[] locations, string? remediation = null, decimal? score = null,
-        JsonElement weaknesses = default, string? package = null, string? installed = null)
+        JsonElement weaknesses = default, string? package = null, string? installed = null,
+        string[]? advisoryIds = null, string? repositoryUrl = null)
     {
         var level = severity?.ToLowerInvariant() switch
         {
@@ -387,7 +537,7 @@ public static class ExternalFindings
             Confidence = new(ConfidenceLevel.Medium, "Imported report, pending independent validation."),
             Extensions = new()
             {
-                ["import"] = JsonSerializer.SerializeToElement(new { sourceRuleId = rule, package, installed, severity }, SecurityJson.Options),
+                ["import"] = JsonSerializer.SerializeToElement(new { sourceRuleId = rule, package, installed, severity, advisoryIds, repositoryUrl }, SecurityJson.Options),
             },
         };
     }

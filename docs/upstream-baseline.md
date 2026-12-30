@@ -3,9 +3,9 @@
 | Field | Pinned value |
 | --- | --- |
 | Repository | [https://github.com/openai/codex-security](https://github.com/openai/codex-security) |
-| Commit | [`4d94a682fa8ca001a28f2b342e2a9834b2ab9ecf`](https://github.com/openai/codex-security/commit/4d94a682fa8ca001a28f2b342e2a9834b2ab9ecf) |
-| Commit date | `2026-12-27T16:24:47-08:00` |
-| Subject | `fix(inventory): read relative cnpm tarballs in pnpm lockfiles (#4432)` |
+| Commit | [`44de0ad136e7c81d4e08bab4adac85bb5f14793a`](https://github.com/openai/codex-security/commit/44de0ad136e7c81d4e08bab4adac85bb5f14793a) |
+| Commit date | `2026-12-30T10:33:49-08:00` |
+| Subject | `refactor: share SDK sources with the plugin and simplify scan state and tests (#4368)` |
 | Package | `@openai/codex-security` version `0.17.0` |
 | Source root | `sdk/typescript` |
 | License | Apache-2.0 |
@@ -13,21 +13,39 @@
 The initial translation targets .NET 10. Version 0.17.0 identifies the source
 baseline. This inventory defines the scope of compatibility. The package does
 not include the upstream runtime. Paths in the tables are relative to
-`sdk/typescript/src` unless otherwise specified. The reference guides are
-[`docs/sdk.md`](https://github.com/openai/codex-security/blob/4d94a682fa8ca001a28f2b342e2a9834b2ab9ecf/sdk/typescript/docs/sdk.md)
-and [`docs/cli.md`](https://github.com/openai/codex-security/blob/4d94a682fa8ca001a28f2b342e2a9834b2ab9ecf/sdk/typescript/docs/cli.md).
+`sdk/typescript/src` unless otherwise specified. Plugin paths are relative to
+`plugins/codex-security/mcp-app/src`. The reference guides are
+[`docs/sdk.md`](https://github.com/openai/codex-security/blob/44de0ad136e7c81d4e08bab4adac85bb5f14793a/sdk/typescript/docs/sdk.md)
+and [`docs/cli.md`](https://github.com/openai/codex-security/blob/44de0ad136e7c81d4e08bab4adac85bb5f14793a/sdk/typescript/docs/cli.md).
+
+## December 30 sync
+
+Reviewed 83 commits after `4d94a682fa8ca001a28f2b342e2a9834b2ab9ecf`.
+The package version and signing layout are unchanged.
+
+- File imports accept strict UTF-8 and BOM-marked UTF-16 in either byte order.
+  Snyk imports retain ordered, unique advisory IDs. Wiz imports validate
+  repository claims and preserve explicit ports across JSON replay.
+- Hosted scans check each selected path component for links before dispatch.
+  Preparation reports `scope_alias` for links and `scope_missing` for absent paths.
+- New CLI output and local records use owner-only permissions on Unix.
+  Markdown shows distinct reproduction and reachability summaries once each.
+- The new Apiiro reader, native dependency checks, interactive output, login,
+  patch publication, workbench storage, and upstream packaging remain deferred.
+  Shared source moves and internal usage tracking required no changes to the
+  .NET registration, pricing or telemetry contracts.
 
 ## Translated SDK and CLI surfaces
 
 | Upstream modules | .NET implementation | Scope and differences |
 | --- | --- | --- |
 | `index.ts`, `api.ts`, `result.ts` | `CodexSecurityClient`, `ScanOptions`, `ScanResult` | Factory, options, offline preflight, run, policy result, validation, remediation and local import. Task-based calls accept cancellation tokens. Regular execution delegates to an upstream process. |
-| `models.ts`, `contract.ts`, `contract-values.ts` | `Contracts.cs`, `ArtifactExporter.LoadAsync` | Scan records, target, producer, scope, manifest, findings v1, evidence and threat model. Typed core fields plus extension data and JSON values for variable structures. Manifest reads bind the findings ID and digest. Full plugin schema enforcement and historical recovery are deferred. |
+| `contract.ts` and plugin `models.ts`, `contract-values.ts` | `Contracts.cs`, `ArtifactExporter.LoadAsync` | Scan records, target, producer, scope, manifest, findings v1, evidence and threat model. Typed core fields plus extension data and JSON values for variable structures. Manifest reads bind the findings ID and digest. Full plugin schema enforcement and historical recovery are deferred. |
 | `errors.ts` | `CodexSecurityException` and derived types | Distinguishes configuration, targets, contracts, preparation and execution failures. The wrapper keeps child exit codes. Native plugin and login exceptions are outside this subset. |
 | `project-config.ts`, `project-config-schema.ts`, `../schemas/project-config.schema.json` | `ProjectConfig.cs` | JSON, UTF-8 BOM support, duplicate and unknown key rejection, project validation settings, legacy exploitability alias, layer provenance, relative paths and native override merging. CLI explicit file, environment, nearest visible or hidden JSON file, then defaults. Automatic discovery is an addition to upstream explicit selection. YAML, legacy TOML and provider profile expansion are deferred. |
-| `scan-settings.ts`, `scan-modes.ts`, `deep-config.ts`, `deep-scan-defaults.ts` | `ProjectScan`, `ScanSettings`, `DeepScanSettings` | Standard and deep modes, limits, defaults, owner hints, context, lead inputs, validation settings and thresholds. Deep fields merge separately. The downstream CLI owns budget enforcement. |
+| `scan-settings.ts`, `scan-modes.ts`, `deep-config.ts` and plugin `deep-scan-settings.ts` | `ProjectScan`, `ScanSettings`, `DeepScanSettings` | Standard and deep modes, limits, defaults, owner hints, context, lead inputs, validation settings and thresholds. Deep fields merge separately. The downstream CLI owns budget enforcement. |
 | `targets.ts`, `target-schema.ts`, `config-path.ts` | `ProjectScope`, `DiffTarget`, `WorkingTreeTarget`, `RepositoryPaths` | Repository, paths, ref and working-tree targets. Checks literal relative paths, selected paths, linked descendants and protected output directories. Git tracking, checkout cleanliness and diff ancestry remain host or upstream responsibilities. |
-| `artifact-export.ts`, `artifact-format.ts` and plugin `findings-sarif.ts`, `findings-csv.ts`, `finding-csv-rows.ts` | `ArtifactExporter` | JSON, grouped SARIF 2.1.0 rules, stable sorting, URI quoting, fingerprints, CSV columns and spreadsheet escaping. Markdown threat model text is preserved. Findings Markdown and text summaries are local projections. No HTML, ServiceNow template, source-line hashes or historical archive projections. |
+| `artifact-export.ts` and plugin `artifact-format.ts`, `report-findings.ts`, `findings-sarif.ts`, `findings-csv.ts`, `finding-csv-rows.ts` | `ArtifactExporter` | JSON, grouped SARIF 2.1.0 rules, stable sorting, URI quoting, fingerprints, CSV columns and spreadsheet escaping. Markdown threat model text is preserved. Findings Markdown and text summaries are local projections. No HTML, ServiceNow template, source-line hashes or historical archive projections. |
 | `record.ts`, `deduplication/records.ts`, `deduplication/local.ts` | `RecordHash`, `Deduplication` | SHA-256 over compact, ordinal-key-sorted JSON with ordered arrays. Hashes identify local records. Numeric spelling and escaping can differ from JavaScript. Source and fingerprint group exact matches. Highest severity wins, then ordinal occurrence ID. Optional vector similarity returns candidates only. |
 | `server/api.ts`, `server/storage.ts`, `server/embeddings.ts`, `external-findings-local.ts` | `IFindingsStore`, `LocalFindingsStore`, `IFindingEmbedder` | Repository-scoped JSON records with atomic create per item, repeatable inserts, digest checks and paging. Reimports with a new scan ID retain history. No SQLite migration, batch transactions, remote embeddings or persistent review groups. |
 | `severity-rubric.ts`, `classify-severity.ts`, `classify-severity-records.ts` | `SeverityRubricSnapshot`, `SeverityRubric` | Exact UTF-8 snapshot digest and revision check. Local classification uses an explicit rule override, then numerical score, then existing severity. Default boundaries are 0.1, 4, 7 and 9. A CLI rubric is JSON with optional low, medium, high, critical and rules fields. No free-text rubric interpretation or remote retrieval. |
@@ -60,8 +78,8 @@ eligibility for publication or reproduce upstream service identifiers.
 | `github-findings.ts`, `github-dependabot-findings.ts` | Exported code-scanning alerts with most recent instances, and dependency alerts with advisory, manifest and patched version fields. |
 | `native-json-findings.ts`, `semgrep-findings.ts`, `opengrep-findings.ts` | Native code analysis results, ranges, metadata, weakness IDs and fixes. OpenGrep can be selected explicitly. Secret and supply-chain payloads require a different mapping. |
 | `trivy-findings.ts`, `trivy-import.ts` | Results containing package vulnerabilities or misconfigurations. Operating system packages do not acquire repository source paths. |
-| `snyk-findings.ts` | Open Source JSON project or project array with vulnerabilities. For SARIF use the shared adapter. REST issue bundles are deferred. |
-| `wiz-findings.ts` | Package vulnerabilities as records, arrays or GraphQL vulnerabilityFindings nodes. Workload paths remain outside source locations. CSV, network and other asset classes are deferred. |
+| `snyk-findings.ts` | Open Source JSON project or project array with vulnerabilities. `extensions.import.advisoryIds` contains the source ID followed by CVE and GHSA aliases. For SARIF use the shared adapter. REST issue bundles are deferred. |
+| `wiz-findings.ts`, `wiz-repository.ts` | Package vulnerabilities as records, arrays or GraphQL vulnerabilityFindings nodes. Native and normalized JSON evidence can supply `extensions.import.repositoryUrl`, including a retained CSV row. Workload paths remain outside source locations. Direct CSV, network and other asset classes are deferred. |
 
 ## Deferred upstream modules
 

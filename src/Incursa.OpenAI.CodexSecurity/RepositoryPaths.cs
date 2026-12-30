@@ -34,15 +34,22 @@ internal static class RepositoryPaths
         return Directory.Exists(root) ? root : throw new InvalidTargetException($"Repository does not exist: {root}");
     }
 
-    internal static string Existing(string repository, string relative)
+    internal static string Existing(string repository, string relative, bool hostedScope = false)
     {
         var path = repository;
         foreach (var part in Normalize(relative).Split('/'))
         {
             path = Path.Combine(path, part);
-            if (!Path.Exists(path) || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            if (new FileInfo(path).LinkTarget != null || (Path.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)))
             {
-                throw new InvalidTargetException($"Missing or linked path: {relative}");
+                var message = $"{relative} contains a symbolic link or another alias.";
+                throw hostedScope ? new PreparationException("scope_alias", message) : new InvalidTargetException(message);
+            }
+
+            if (!Path.Exists(path))
+            {
+                var message = $"{relative} does not exist.";
+                throw hostedScope ? new PreparationException("scope_missing", message) : new InvalidTargetException(message);
             }
         }
 

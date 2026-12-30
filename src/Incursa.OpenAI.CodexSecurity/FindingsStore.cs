@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -153,7 +155,24 @@ public sealed class LocalFindingsStore(string directory) : IFindingsStore
     {
         document.Validate();
         var folder = Folder(repositoryId);
-        Directory.CreateDirectory(folder);
+        const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            Options = FileOptions.Asynchronous,
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(folder);
+        }
+        else
+        {
+            options.UnixCreateMode = owner;
+            Directory.CreateDirectory(folder, owner | UnixFileMode.UserExecute);
+        }
+
         var inserted = 0;
         foreach (var finding in document.Findings)
         {
@@ -161,15 +180,23 @@ public sealed class LocalFindingsStore(string directory) : IFindingsStore
             var record = new FindingRecord(repositoryId, document.ScanId, finding, RecordHash.Compute(finding));
             var path = Path.Combine(folder, Key(record));
             var temp = Path.Combine(folder, Path.GetRandomFileName());
+            var file = new FileStream(temp, options);
             try
             {
-                await File.WriteAllTextAsync(temp, SecurityJson.Serialize(record), cancellationToken);
-                File.Move(temp, path);
-                inserted++;
-            }
-            catch (IOException) when (File.Exists(path))
-            {
-                await ReadAsync(path, repositoryId, cancellationToken);
+                await using (file)
+                {
+                    await JsonSerializer.SerializeAsync(file, record, SecurityJson.Options, cancellationToken);
+                }
+
+                try
+                {
+                    Publish(temp, path);
+                    inserted++;
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    await ReadAsync(path, repositoryId, cancellationToken);
+                }
             }
             finally
             {
@@ -198,6 +225,25 @@ public sealed class LocalFindingsStore(string directory) : IFindingsStore
 
         return records;
     }
+
+    private static void Publish(string temp, string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.Move(temp, path);
+            return;
+        }
+
+        // Unix File.Move can check for absence and then rename over a concurrent insert.
+        // link creates the destination atomically. The caller always removes the temporary name.
+        if (Link(temp, path) != 0)
+        {
+            throw new IOException($"Could not publish finding at '{path}'.", new Win32Exception(Marshal.GetLastPInvokeError()));
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int Link(string source, string destination);
 
     private static string Key(FindingRecord record) => RecordHash.Compute(new { record.ScanId, record.Sha256 }) + ".json";
 

@@ -95,6 +95,21 @@ public static class ArtifactExporter
         {
             output.Append("\n## ").Append(f.Title).Append("\n\n").Append(f.Severity.Level)
                 .Append(" · ").Append(f.RuleId).Append("\n\n").Append(f.Summary).Append("\n\n");
+            if (f.AttackPath is { ValueKind: JsonValueKind.Object } attack)
+            {
+                var reproduction = ReadSummary(attack);
+                var reachability = attack.TryGetProperty("reachability", out var reach) ? ReadSummary(reach) : null;
+                if (reproduction != null && reachability != null && reproduction != reachability)
+                {
+                    output.Append("**Reproduction summary**\n\n").Append(reproduction).Append("\n\n");
+                }
+
+                if ((reachability ?? reproduction) is { } summary)
+                {
+                    output.Append("**Reachability**\n\n").Append(summary).Append("\n\n");
+                }
+            }
+
             foreach (var location in f.Locations)
             {
                 output.Append("- ").Append(location.Path).Append(' ').Append(location.StartLine).Append('\n');
@@ -105,6 +120,12 @@ public static class ArtifactExporter
 
         return output.ToString();
     }
+
+    private static string? ReadSummary(JsonElement section) =>
+        section.ValueKind == JsonValueKind.Object && section.TryGetProperty("summary", out var value)
+        && value.ValueKind == JsonValueKind.String && value.GetString()?.Trim() is { Length: > 0 } summary
+            ? summary
+            : null;
 
     private static string Cell(string value)
     {
