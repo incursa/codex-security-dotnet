@@ -82,7 +82,18 @@ public sealed class CommandLine(CodexSecurityClient client, TextReader? input = 
             var (text, code) = await ExecuteAsync(parsed, cancellationToken);
             if (parsed["output"] is { } path && path != "-")
             {
-                await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                var options = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                };
+                if (!OperatingSystem.IsWindows())
+                {
+                    options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                }
+
+                await using var file = new FileStream(path, options);
                 await using var writer = new StreamWriter(file);
                 await writer.WriteAsync(text.AsMemory(), cancellationToken);
             }
@@ -136,7 +147,7 @@ public sealed class CommandLine(CodexSecurityClient client, TextReader? input = 
                 var rates = new TokenPrices(price, args.Rate("read-rate", price), args.Rate("write-rate", price), args.Rate("output-rate"));
                 return Json(CostEstimator.EstimateScanCost(usage, new(rates)));
             case "import":
-                var imported = ExternalFindings.Import(await File.ReadAllTextAsync(args.File(), token), args.Choice("format", ImportFormat.Auto));
+                var imported = await ExternalFindings.ImportFileAsync(args.File(), args.Choice("format", ImportFormat.Auto), token);
                 if (args["store"] is { } store)
                 {
                     await new LocalFindingsStore(store).InsertAsync(args.Require("repository"), imported, token);
@@ -190,7 +201,6 @@ public sealed class CommandLine(CodexSecurityClient client, TextReader? input = 
             return await ArtifactExporter.LoadAsync(path, cancellationToken);
         }
 
-        var json = await File.ReadAllTextAsync(path, cancellationToken);
-        return new(ExternalFindings.Import(json));
+        return new(await ExternalFindings.ImportFileAsync(path, cancellationToken: cancellationToken));
     }
 }

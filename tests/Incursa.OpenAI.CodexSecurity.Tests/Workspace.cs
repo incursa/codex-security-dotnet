@@ -16,7 +16,10 @@ namespace Incursa.OpenAI.CodexSecurity.Tests;
 
 public sealed class Workspace : IDisposable
 {
-    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory();
+    // Hosted output must be outside any enclosing checkout, including the temporary directory itself.
+    private readonly DirectoryInfo root = OperatingSystem.IsLinux() && Path.Exists(Path.Combine(Path.GetTempPath(), ".git"))
+        ? Directory.CreateDirectory(Path.Combine("/var/tmp", Guid.NewGuid().ToString("N")), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)
+        : Directory.CreateTempSubdirectory();
 
     public static Finding Sample => new("F1", "O1", "source.check", "Check access", "Verify scope",
         new(SeverityLevel.High), [new("src/a b.cs", 5, 8)], "Add a check.")

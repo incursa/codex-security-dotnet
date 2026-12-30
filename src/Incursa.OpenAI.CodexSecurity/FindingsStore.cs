@@ -153,7 +153,24 @@ public sealed class LocalFindingsStore(string directory) : IFindingsStore
     {
         document.Validate();
         var folder = Folder(repositoryId);
-        Directory.CreateDirectory(folder);
+        const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            Options = FileOptions.Asynchronous,
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(folder);
+        }
+        else
+        {
+            options.UnixCreateMode = owner;
+            Directory.CreateDirectory(folder, owner | UnixFileMode.UserExecute);
+        }
+
         var inserted = 0;
         foreach (var finding in document.Findings)
         {
@@ -161,15 +178,23 @@ public sealed class LocalFindingsStore(string directory) : IFindingsStore
             var record = new FindingRecord(repositoryId, document.ScanId, finding, RecordHash.Compute(finding));
             var path = Path.Combine(folder, Key(record));
             var temp = Path.Combine(folder, Path.GetRandomFileName());
+            var file = new FileStream(temp, options);
             try
             {
-                await File.WriteAllTextAsync(temp, SecurityJson.Serialize(record), cancellationToken);
-                File.Move(temp, path);
-                inserted++;
-            }
-            catch (IOException) when (File.Exists(path))
-            {
-                await ReadAsync(path, repositoryId, cancellationToken);
+                await using (file)
+                {
+                    await JsonSerializer.SerializeAsync(file, record, SecurityJson.Options, cancellationToken);
+                }
+
+                try
+                {
+                    File.Move(temp, path);
+                    inserted++;
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    await ReadAsync(path, repositoryId, cancellationToken);
+                }
             }
             finally
             {

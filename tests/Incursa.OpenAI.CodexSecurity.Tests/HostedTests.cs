@@ -22,6 +22,33 @@ public sealed class HostedTests
     private static readonly ExecutionIdentity Identity = new("run", "attempt", "build");
 
     [Fact]
+    public async Task ReportsScopeLinksBeforeLookingUpTheirTargets()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var files = new Workspace();
+        var input = Scan(files);
+        var host = new Host();
+        var client = new CodexSecurityClient(Options(host));
+        files.Write("repo/real/file");
+        Directory.CreateSymbolicLink(Path.Combine(input.Repository, "alias"), "real");
+        File.CreateSymbolicLink(Path.Combine(input.Repository, "real/broken"), "missing-target");
+        foreach (var path in new[] { "alias/file", "alias/absent", "real/broken" })
+        {
+            var error = await Assert.ThrowsAsync<PreparationException>(() => client.RunHostedScanAsync(input with { Scope = new([path]) }));
+            Assert.Equal("scope_alias", error.Reason);
+            Assert.DoesNotContain("missing-target", error.Message);
+        }
+
+        var missing = await Assert.ThrowsAsync<PreparationException>(() => client.RunHostedScanAsync(input with { Scope = new(["absent"]) }));
+        Assert.Equal("scope_missing", missing.Reason);
+        Assert.Equal(0, host.Calls);
+    }
+
+    [Fact]
     public async Task DispatchesOnceWithNormalizedScopeAndCorrelatesProgress()
     {
         using var files = new Workspace();

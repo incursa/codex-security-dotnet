@@ -128,7 +128,7 @@ public sealed partial class CodexSecurityClient
 
         foreach (var path in paths)
         {
-            RepositoryPaths.Existing(root, path);
+            RepositoryPaths.Existing(root, path, hostedScope: true);
         }
 
         var executor = options.ScanExecutor ?? throw new ConfigurationException("An IScanExecutor is required.");
