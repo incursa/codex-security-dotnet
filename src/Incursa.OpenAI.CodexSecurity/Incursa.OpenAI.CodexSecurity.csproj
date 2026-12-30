@@ -5,4 +5,7 @@
     <Description>Import Codex Security reports, evaluate severity policies and export findings as SARIF in .NET.</Description>
     <PackageTags>codex;security;openai;dotnet;sarif</PackageTags>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Incursa.OpenAI.CodexSecurity.Tests" />
+  </ItemGroup>
 </Project>

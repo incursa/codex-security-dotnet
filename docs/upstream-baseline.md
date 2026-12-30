@@ -3,9 +3,9 @@
 | Field | Pinned value |
 | --- | --- |
 | Repository | [https://github.com/openai/codex-security](https://github.com/openai/codex-security) |
-| Commit | [`44de0ad136e7c81d4e08bab4adac85bb5f14793a`](https://github.com/openai/codex-security/commit/44de0ad136e7c81d4e08bab4adac85bb5f14793a) |
-| Commit date | `2026-12-30T10:33:49-08:00` |
-| Subject | `refactor: share SDK sources with the plugin and simplify scan state and tests (#4368)` |
+| Commit | [`a843a8ccf00260c06a853838d94bee989088efaa`](https://github.com/openai/codex-security/commit/a843a8ccf00260c06a853838d94bee989088efaa) |
+| Commit date | `2026-12-30T13:03:25-08:00` |
+| Subject | `test: consolidate SDK, CLI, scanner and release contract checks (#4540)` |
 | Package | `@openai/codex-security` version `0.17.0` |
 | Source root | `sdk/typescript` |
 | License | Apache-2.0 |
@@ -15,10 +15,34 @@ baseline. This inventory defines the scope of compatibility. The package does
 not include the upstream runtime. Paths in the tables are relative to
 `sdk/typescript/src` unless otherwise specified. Plugin paths are relative to
 `plugins/codex-security/mcp-app/src`. The reference guides are
-[`docs/sdk.md`](https://github.com/openai/codex-security/blob/44de0ad136e7c81d4e08bab4adac85bb5f14793a/sdk/typescript/docs/sdk.md)
-and [`docs/cli.md`](https://github.com/openai/codex-security/blob/44de0ad136e7c81d4e08bab4adac85bb5f14793a/sdk/typescript/docs/cli.md).
+[`docs/sdk.md`](https://github.com/openai/codex-security/blob/a843a8ccf00260c06a853838d94bee989088efaa/sdk/typescript/docs/sdk.md)
+and [`docs/cli.md`](https://github.com/openai/codex-security/blob/a843a8ccf00260c06a853838d94bee989088efaa/sdk/typescript/docs/cli.md).
 
-## December 30 sync
+## December 30 sync through `a843a8cc`
+
+Reviewed 30 commits from `44de0ad1` to `a843a8cc`
+([`44de0ad1..a843a8cc`](https://github.com/openai/codex-security/compare/44de0ad136e7c81d4e08bab4adac85bb5f14793a...a843a8ccf00260c06a853838d94bee989088efaa)).
+The package remains at 0.17.0. Signing, package layout and .NET service
+registration are unchanged.
+
+- Output and state directories reject malformed Unicode, controls and line
+  separators. Windows path comparisons recognize drive and UNC device aliases
+  while preserving the original paths for file access. .NET handles long paths
+  directly. Ambiguous Windows file names are rejected.
+- Local imports check the store and repository ID before report detection.
+  IDs remain opaque and case-sensitive. Git checkout identity, remote matching,
+  saved-scan lookup and SQLite transaction checks belong to the deferred workbench.
+- Hosted streams return exit code 2 on disconnect. Input loss produces a
+  JSON-RPC error when output remains available. Failed writes are not retried.
+- Upstream MCP `info` now ignores client `config` and `c` arguments. Only the
+  server's `CODEX_SECURITY_PROJECT_CONFIG` selects a file. The .NET CLI has no
+  MCP server or session log export. Local `info` and `config` still honor
+  `--config` and `-c` before the environment and automatic discovery.
+- Provider isolation, Windows sandbox setup, session receipt retries, bulk
+  inventory, saved patch recovery, publication and ecosystem version comparisons
+  remain upstream responsibilities.
+
+## December 30 sync through `44de0ad1`
 
 Reviewed 83 commits after `4d94a682fa8ca001a28f2b342e2a9834b2ab9ecf`.
 The package version and signing layout are unchanged.

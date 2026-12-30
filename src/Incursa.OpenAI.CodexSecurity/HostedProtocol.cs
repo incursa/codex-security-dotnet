@@ -30,6 +30,19 @@ public static class HostedProtocol
     private static async Task<int> RunAsync(TextReader input, TextWriter output, CodexSecurityClientOptions options,
         bool remediation, CancellationToken cancellationToken)
     {
+        try
+        {
+            return await RunRequestAsync(input, output, options, remediation, cancellationToken);
+        }
+        catch (HostDisconnectedException ex) when (!ex.CanWrite)
+        {
+            return 2;
+        }
+    }
+
+    private static async Task<int> RunRequestAsync(TextReader input, TextWriter output, CodexSecurityClientOptions options,
+        bool remediation, CancellationToken cancellationToken)
+    {
         JsonElement? id = null;
         try
         {
@@ -61,9 +74,14 @@ public static class HostedProtocol
             }
         }
         catch (Exception ex) when (ex is JsonException or CodexSecurityException or InvalidOperationException
-            or ArgumentException or KeyNotFoundException or EndOfStreamException)
+            or ArgumentException or KeyNotFoundException or HostDisconnectedException { CanWrite: true })
         {
-            var error = new { code = -32602, message = ex.Message, data = new { reason = (ex as PreparationException)?.Reason } };
+            var error = new
+            {
+                code = ex is HostDisconnectedException ? -32000 : -32602,
+                message = ex.Message,
+                data = new { reason = (ex as PreparationException)?.Reason },
+            };
             await SendAsync(output, new { jsonrpc = "2.0", id, error });
             return 2;
         }
@@ -71,7 +89,16 @@ public static class HostedProtocol
 
     private static async Task<JsonElement> ReadAsync(TextReader input, CancellationToken token)
     {
-        var line = await input.ReadLineAsync(token) ?? throw new EndOfStreamException("Host disconnected.");
+        string line;
+        try
+        {
+            line = await input.ReadLineAsync(token) ?? throw new EndOfStreamException("Host disconnected.");
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            throw new HostDisconnectedException(ex, canWrite: true);
+        }
+
         var message = SecurityJson.Deserialize<JsonElement>(line);
         if (message.GetProperty("jsonrpc").GetString() != "2.0")
         {
@@ -83,8 +110,21 @@ public static class HostedProtocol
 
     private static async Task SendAsync<T>(TextWriter output, T value)
     {
-        await output.WriteLineAsync(JsonSerializer.Serialize(value, Wire));
-        await output.FlushAsync();
+        var line = JsonSerializer.Serialize(value, Wire);
+        try
+        {
+            await output.WriteLineAsync(line);
+            await output.FlushAsync();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            throw new HostDisconnectedException(ex, canWrite: false);
+        }
+    }
+
+    internal sealed class HostDisconnectedException(Exception inner, bool canWrite) : Exception(inner.Message, inner)
+    {
+        public bool CanWrite { get; } = canWrite;
     }
 
     private sealed class StreamExecutor(TextReader input, TextWriter output, JsonElement runId, bool remediation)

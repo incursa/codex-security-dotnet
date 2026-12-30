@@ -293,7 +293,7 @@ public sealed partial class CodexSecurityClient
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not HostedProtocol.HostDisconnectedException)
         {
             var error = receipt == null ? new HostedError("EXECUTION_FAILED", ex.Message) : new HostedError("INVALID_RESULT", ex.Message, "revision_changed");
             return new(ExecutionStatus.Failed, receipt, error);

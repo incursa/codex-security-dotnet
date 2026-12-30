@@ -12,10 +12,55 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Text;
+using System.Text.RegularExpressions;
+
 namespace Incursa.OpenAI.CodexSecurity;
 
-internal static class RepositoryPaths
+internal static partial class RepositoryPaths
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    internal static void ValidatePath(string path)
+    {
+        try
+        {
+            StrictUtf8.GetByteCount(path);
+        }
+        catch (EncoderFallbackException)
+        {
+            throw new InvalidTargetException("Paths must be representable as UTF-8.");
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var part in path[Path.GetPathRoot(path)!.Length..].Split('\\', '/'))
+            {
+                if (IsUnsafeWindowsName(part))
+                {
+                    throw new InvalidTargetException($"Ambiguous Windows path component: {part}");
+                }
+            }
+        }
+    }
+
+    internal static bool IsUnsafeWindowsName(string part) =>
+        part is not ("" or "." or "..") && UnsafeWindowsName().IsMatch(part);
+
+    internal static void ValidateOutput(string directory)
+    {
+        ValidatePath(directory);
+        if (directory.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029'))
+        {
+            throw new InvalidTargetException("Output paths cannot contain control characters or line separators.");
+        }
+    }
+
+    internal static string RelativePath(string root, string path) =>
+        OperatingSystem.IsWindows()
+            ? Path.GetRelativePath(OrdinaryWindowsPath(root), OrdinaryWindowsPath(path))
+            : Path.GetRelativePath(root, path);
+
     internal static string Normalize(string path, bool allowRoot = true)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Any(char.IsControl) || path.StartsWith('/')
@@ -24,6 +69,7 @@ internal static class RepositoryPaths
             throw new InvalidTargetException($"Expected a repository-relative path without traversal: {path}");
         }
 
+        ValidatePath(path);
         var value = string.Join('/', path.Split('/').Where(p => p is not ("" or ".")));
         return value.Length != 0 ? value : allowRoot ? "." : throw new InvalidTargetException("Expected a file path.");
     }
@@ -31,6 +77,7 @@ internal static class RepositoryPaths
     internal static string Root(string directory)
     {
         var root = Path.GetFullPath(directory);
+        ValidatePath(root);
         return Directory.Exists(root) ? root : throw new InvalidTargetException($"Repository does not exist: {root}");
     }
 
@@ -72,6 +119,7 @@ internal static class RepositoryPaths
 
     internal static void CheckOutput(string repository, string directory)
     {
+        ValidateOutput(directory);
         var root = new DirectoryInfo(repository);
         for (var ancestor = root; ancestor != null; ancestor = ancestor.Parent)
         {
@@ -81,7 +129,7 @@ internal static class RepositoryPaths
             }
         }
 
-        var relative = Path.GetRelativePath(root.FullName, directory);
+        var relative = RelativePath(root.FullName, directory);
         if (!(relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || Path.IsPathRooted(relative)))
         {
             throw new InvalidTargetException("Output must be outside the repository and enclosing worktrees.");
@@ -95,4 +143,26 @@ internal static class RepositoryPaths
             }
         }
     }
+
+    // Only remove device prefixes for comparison. Keep the original spelling for file access.
+    internal static string OrdinaryWindowsPath(string path)
+    {
+        if (path.Length < 7 || path[0] is not ('\\' or '/')
+            || path[1] is not ('\\' or '/') || path[2] is not ('?' or '.') || path[3] is not ('\\' or '/'))
+        {
+            return path;
+        }
+
+        var local = path[4..].Replace('/', '\\');
+        if (local.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"\\" + local[4..];
+        }
+
+        return char.IsAsciiLetter(local[0]) && local[1] == ':' && local[2] == '\\' ? local : path;
+    }
+
+    [GeneratedRegex("""[<>:"|?*\x00-\x1f]|[ .]\z|\A(?:con|prn|aux|nul|con[iİı]n\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|\z)""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UnsafeWindowsName();
 }

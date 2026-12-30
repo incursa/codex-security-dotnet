@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.Diagnostics;
+using System.Text.Json;
 using Incursa.OpenAI.CodexSecurity.Cli;
 using Incursa.OpenAI.CodexSecurity.Extensions;
 using Microsoft.Extensions.DependencyInjection;
@@ -81,14 +83,80 @@ public sealed class ClientTests
     public async Task LaunchesLocalSubprocessWithoutAShell()
     {
         var runner = new CodexSecurityCliRunner();
-        var directory = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
-        var host = Path.GetFullPath(Path.Combine(directory, "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
-        var invocation = new CliInvocation(host, ["--version"], Environment.CurrentDirectory);
+        var invocation = new CliInvocation(DotnetHost(), ["--version"], Environment.CurrentDirectory);
         var result = await runner.RunAsync(invocation);
         Assert.Equal(0, result.ExitCode);
         Assert.False(string.IsNullOrWhiteSpace(result.StandardOutput));
         await Assert.ThrowsAsync<ExecutionException>(() => runner.RunAsync(invocation with { Executable = "missing-local-executable-732" }));
         await Assert.ThrowsAsync<OperationCanceledException>(() => runner.RunAsync(invocation, new(true)));
+    }
+
+    [Theory]
+    [InlineData("--config")]
+    [InlineData("-c")]
+    [InlineData(null)]
+    public async Task LocalInfoSelectsExplicitFileBeforeEnvironmentAndDiscovery(string? flag)
+    {
+        using var files = new Workspace();
+        files.Write("codex-security.json", "invalid");
+        var environment = files.Write("environment.json", "{}");
+        var selected = files.Write("selected.json", "{}");
+        var start = new ProcessStartInfo(DotnetHost())
+        {
+            WorkingDirectory = files.Root,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            ArgumentList = { typeof(CommandLine).Assembly.Location, "info", "--json" },
+        };
+        start.Environment["CODEX_SECURITY_PROJECT_CONFIG"] = environment;
+        start.Environment.Remove("CODEX_SECURITY_DOTNET_CHILD");
+        if (flag != null)
+        {
+            start.ArgumentList.Add(flag);
+            start.ArgumentList.Add(selected);
+        }
+
+        using var process = Process.Start(start)!;
+        var text = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Assert.Equal(0, process.ExitCode);
+        var config = SecurityJson.Deserialize<JsonElement>(text).GetProperty("projectConfig");
+        Assert.Equal(flag == null ? environment : selected, config.GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public async Task ChecksStoreAndRepositoryBeforeDetectingImportFormat()
+    {
+        var client = new CodexSecurityClient();
+        await Assert.ThrowsAsync<ConfigurationException>(() => client.ImportAsync("invalid", repositoryId: "project"));
+        await Assert.ThrowsAsync<ArgumentException>(() => client.ImportAsync("invalid", repositoryId: " "));
+        var report = SecurityJson.Serialize(Workspace.Document);
+        Assert.Equal("scan", (await client.ImportAsync(report)).ScanId);
+
+        using var files = new Workspace();
+        var store = new LocalFindingsStore(files.Root);
+        var configured = new CodexSecurityClient(new() { FindingsStore = store });
+        await configured.ImportAsync(report, repositoryId: "project");
+        Assert.Single(await store.ListAsync("project"));
+    }
+
+    [Fact]
+    public async Task ValidatesLocalImportDestinationBeforeReadingReport()
+    {
+        using var files = new Workspace();
+        var store = Path.Combine(files.Root, "store");
+        var report = Path.Combine(files.Root, "report.json");
+        var error = new StringWriter();
+        var cli = new CommandLine(new());
+        Assert.Equal(2, await cli.RunAsync(["import", report, "--store", store], TextWriter.Null, error));
+        Assert.Contains("--repository", error.ToString());
+        Assert.False(Directory.Exists(store));
+
+        files.Write("report.json", SecurityJson.Serialize(Workspace.Document));
+        Assert.Equal(0, await cli.RunAsync(["import", report, "--store", store, "--repository", "Org/Project"], TextWriter.Null, error));
+        var records = new LocalFindingsStore(store);
+        Assert.Single(await records.ListAsync("Org/Project"));
+        Assert.Empty(await records.ListAsync("org/project"));
     }
 
     [Theory]
@@ -104,6 +172,8 @@ public sealed class ClientTests
 
     [Theory]
     [InlineData("unknown")]
+    [InlineData("--mcp")]
+    [InlineData("info --mcp -c local.json")]
     [InlineData("scan --mode fast --dry-run")]
     [InlineData("scan --mode")]
     [InlineData("scan --dry-run --head HEAD")]
@@ -176,6 +246,12 @@ public sealed class ClientTests
         fake.Exit = 1;
         Assert.Equal(1, await cli.RunAsync(["remediate", path], TextWriter.Null, TextWriter.Null));
         Assert.Equal("patch", fake.Last.Arguments[0]);
+    }
+
+    private static string DotnetHost()
+    {
+        var directory = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
+        return Path.GetFullPath(Path.Combine(directory, "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
     }
 
     private sealed class Transport : ICodexSecurityCliRunner, IValidationProvider

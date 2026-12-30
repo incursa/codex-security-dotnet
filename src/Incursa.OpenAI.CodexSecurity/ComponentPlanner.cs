@@ -24,8 +24,9 @@ public static class ComponentPlanner
     {
         var root = RepositoryPaths.Root(repository);
         var names = new HashSet<string>(StringComparer.Ordinal);
-        var selected = new HashSet<string>(StringComparer.Ordinal);
-        var parents = new HashSet<string>(StringComparer.Ordinal);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var selected = new HashSet<string>(comparer);
+        var parents = new HashSet<string>(comparer);
         if (plan.Components.Count == 0)
         {
             throw new InvalidTargetException("Expected at least one component.");
@@ -38,7 +39,9 @@ public static class ComponentPlanner
                 throw new InvalidTargetException("Component names must be nonempty and unique.");
             }
 
-            var paths = RepositoryPaths.Scope(component.Paths.Select(p => Path.IsPathFullyQualified(p) ? Path.GetRelativePath(root, p).Replace(Path.DirectorySeparatorChar, '/') : p).ToArray());
+            var paths = RepositoryPaths.Scope(component.Paths.Select(p => Path.IsPathFullyQualified(p)
+                ? RepositoryPaths.RelativePath(root, p).Replace(Path.DirectorySeparatorChar, '/')
+                : p).ToArray());
             foreach (var path in paths)
             {
                 RepositoryPaths.Existing(root, path);
@@ -76,7 +79,7 @@ public static class ComponentPlanner
         {
             foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
             {
-                var path = Path.GetRelativePath(root, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                var path = RepositoryPaths.RelativePath(root, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
                 if (entry.Name == ".git" || entry.Attributes.HasFlag(FileAttributes.ReparsePoint)
                     || exclusions.Any(e => RepositoryPaths.Contains(e, path)))
                 {

@@ -147,6 +147,11 @@ public static class ProjectConfiguration
                 throw new ConfigurationException("Expected a JSON project file.");
             }
 
+            if (path != null)
+            {
+                RepositoryPaths.ValidatePath(path);
+            }
+
             var text = path == null ? "{}" : new UTF8Encoding(false, true).GetString(await File.ReadAllBytesAsync(path, cancellationToken));
             var document = SecurityJson.Deserialize<JsonElement>(text.TrimStart('\uFEFF'));
             CheckValues(document, true);
