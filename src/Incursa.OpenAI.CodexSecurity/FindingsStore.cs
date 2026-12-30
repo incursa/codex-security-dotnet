@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -188,7 +190,7 @@ public sealed class LocalFindingsStore(string directory) : IFindingsStore
 
                 try
                 {
-                    File.Move(temp, path);
+                    Publish(temp, path);
                     inserted++;
                 }
                 catch (IOException) when (File.Exists(path))
@@ -223,6 +225,25 @@ public sealed class LocalFindingsStore(string directory) : IFindingsStore
 
         return records;
     }
+
+    private static void Publish(string temp, string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.Move(temp, path);
+            return;
+        }
+
+        // Unix File.Move can check for absence and then rename over a concurrent insert.
+        // link creates the destination atomically. The caller always removes the temporary name.
+        if (Link(temp, path) != 0)
+        {
+            throw new IOException($"Could not publish finding at '{path}'.", new Win32Exception(Marshal.GetLastPInvokeError()));
+        }
+    }
+
+    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int Link(string source, string destination);
 
     private static string Key(FindingRecord record) => RecordHash.Compute(new { record.ScanId, record.Sha256 }) + ".json";
 
