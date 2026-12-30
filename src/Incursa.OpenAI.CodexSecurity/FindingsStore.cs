@@ -147,9 +147,15 @@ public interface IFindingsStore
         CancellationToken cancellationToken = default);
 }
 
-public sealed class LocalFindingsStore(string directory) : IFindingsStore
+public sealed class LocalFindingsStore : IFindingsStore
 {
-    private readonly string root = Path.GetFullPath(directory);
+    private readonly string root;
+
+    public LocalFindingsStore(string directory)
+    {
+        root = Path.GetFullPath(directory);
+        RepositoryPaths.ValidateOutput(root);
+    }
 
     public async Task<int> InsertAsync(string repositoryId, FindingsDocument document, CancellationToken cancellationToken = default)
     {

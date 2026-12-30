@@ -139,12 +139,15 @@ public sealed partial class CodexSecurityClient
         string? repositoryId = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var document = ExternalFindings.Import(json, format);
-        if (repositoryId != null)
+        if (repositoryId == null)
         {
-            var store = options.FindingsStore ?? throw new ConfigurationException("A findings store is required to persist imports.");
-            await store.InsertAsync(repositoryId, document, cancellationToken);
+            return ExternalFindings.Import(json, format);
         }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
+        var store = options.FindingsStore ?? throw new ConfigurationException("A findings store is required to persist imports.");
+        var document = ExternalFindings.Import(json, format);
+        await store.InsertAsync(repositoryId, document, cancellationToken);
 
         return document;
     }

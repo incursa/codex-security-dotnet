@@ -18,6 +18,63 @@ namespace Incursa.OpenAI.CodexSecurity.Tests;
 
 public sealed class ConfigurationTests
 {
+    [Theory]
+    [InlineData(@"\\?\C:\repo\src", @"C:\repo\src")]
+    [InlineData(@"\\.\UNC\share\repo", @"\\share\repo")]
+    [InlineData("//?/unc/host/share/dir", @"\\host\share\dir")]
+    [InlineData(@"\\?\Volume{test}\repo", @"\\?\Volume{test}\repo")]
+    [InlineData(@"\\server\share", @"\\server\share")]
+    public void ComparesWindowsDriveAndShareAliases(string path, string expected) =>
+        Assert.Equal(expected, RepositoryPaths.OrdinaryWindowsPath(path));
+
+    [Theory]
+    [InlineData("aux.txt", true)]
+    [InlineData("COM¹", true)]
+    [InlineData("Lpt9", true)]
+    [InlineData("CONIN$", true)]
+    [InlineData("docs.", true)]
+    [InlineData("data ", true)]
+    [InlineData("a:b", true)]
+    [InlineData("COM10", false)]
+    [InlineData("console", false)]
+    [InlineData(".", false)]
+    public void ClassifiesAmbiguousWindowsComponents(string name, bool expected) =>
+        Assert.Equal(expected, RepositoryPaths.IsUnsafeWindowsName(name));
+
+    [Fact]
+    public async Task PreservesLongPathsDuringDiscoveryAndPlanning()
+    {
+        using var files = new Workspace();
+        var directory = string.Join('/', Enumerable.Repeat(new string('a', 60), 5));
+        var config = files.Write(directory + "/codex-security.json", "{}");
+        var root = Path.GetDirectoryName(config)!;
+        var resolved = await new CodexSecurityClient().PreflightAsync(new(root));
+        Assert.Equal(config, resolved.ProjectConfig.Path);
+        var component = Assert.Single(ComponentPlanner.PlanComponents(root).Components);
+        Assert.Equal("codex-security.json", Assert.Single(component.Paths));
+        if (OperatingSystem.IsWindows() && Path.GetPathRoot(root)?.Length == 3)
+        {
+            var alias = @"\\?\" + root;
+            Assert.Throws<InvalidTargetException>(() => RepositoryPaths.CheckOutput(root, Path.Combine(alias, "reports")));
+            Assert.Throws<InvalidTargetException>(() => RepositoryPaths.CheckOutput(alias, Path.Combine(root, "reports")));
+        }
+    }
+
+    [Fact]
+    public async Task RejectsLossyAndMultilinePaths()
+    {
+        using var files = new Workspace();
+        var invalid = Path.Combine(files.Root, "bad\ud800.json");
+        await Assert.ThrowsAsync<InvalidTargetException>(() => ProjectConfiguration.LoadProjectConfigAsync(invalid));
+        Assert.Throws<InvalidTargetException>(() => new LocalFindingsStore(invalid));
+        foreach (var suffix in new[] { "a\nb", "a\u2028b", "a\u2029b", "a\udfff" })
+        {
+            var settings = new ProjectConfig(Output: new(files.Root + suffix));
+            await Assert.ThrowsAsync<InvalidTargetException>(() =>
+                new CodexSecurityClient().PreflightAsync(new(files.Root, Overrides: settings)));
+        }
+    }
+
     [Fact]
     public async Task UsesNearestVisibleFileAndExplicitOverrides()
     {

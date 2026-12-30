@@ -45,7 +45,7 @@ public sealed class CommandLine(CodexSecurityClient client, TextReader? input = 
                     [--path PATH | --diff BASE [--head HEAD] | --working-tree [--base REF]]
                     [--exclude-path PATH] [--output-dir DIR] [--max-cost USD] [--max-time MIN]
         scan --host | remediate --host
-        config [REPO] [-c FILE]
+        config|info [REPO] [-c FILE]
         validate FILE [--repository REPO]
         remediate FILE [--repository REPO]
         export FILE|DIR [--format sarif|json|csv|md|summary] [--export-artifact threat-model]
@@ -147,10 +147,12 @@ public sealed class CommandLine(CodexSecurityClient client, TextReader? input = 
                 var rates = new TokenPrices(price, args.Rate("read-rate", price), args.Rate("write-rate", price), args.Rate("output-rate"));
                 return Json(CostEstimator.EstimateScanCost(usage, new(rates)));
             case "import":
+                var store = args["store"] is { } directory ? new LocalFindingsStore(directory) : null;
+                var repositoryId = store == null ? null : args.Require("repository");
                 var imported = await ExternalFindings.ImportFileAsync(args.File(), args.Choice("format", ImportFormat.Auto), token);
-                if (args["store"] is { } store)
+                if (store != null)
                 {
-                    await new LocalFindingsStore(store).InsertAsync(args.Require("repository"), imported, token);
+                    await store.InsertAsync(repositoryId!, imported, token);
                 }
 
                 return Json(imported);

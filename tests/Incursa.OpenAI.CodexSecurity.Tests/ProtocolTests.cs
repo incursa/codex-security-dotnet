@@ -60,6 +60,44 @@ public sealed class ProtocolTests
         Assert.Contains("\"error\"", output.ToString());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HandlesDisconnectDuringDispatch(bool closedOutput)
+    {
+        using var files = new Workspace();
+        const string revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var parameters = new HostedRemediationInput(1, files.Root, revision, "configured", "medium",
+            new("run", "attempt", "build"), RemediationOperation.Verify, new("id", "context"));
+        var options = new CodexSecurityClientOptions { ReadRevisionAsync = (_, _) => Task.FromResult(revision) };
+        var request = new { jsonrpc = "2.0", method = "run", id = 42, @params = parameters };
+        using var input = new StringReader(JsonSerializer.Serialize(request, new JsonSerializerOptions(SecurityJson.Options) { WriteIndented = false }));
+        using var output = new StringWriter();
+        if (closedOutput)
+        {
+            output.Close();
+        }
+
+        Assert.Equal(2, await HostedProtocol.RunRemediationAsync(input, output, options));
+        if (!closedOutput)
+        {
+            var responses = output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(2, responses.Length);
+            var terminal = SecurityJson.Deserialize<JsonElement>(responses[1]);
+            Assert.Equal(42, terminal.GetProperty("id").GetInt32());
+            Assert.Equal(-32000, terminal.GetProperty("error").GetProperty("code").GetInt32());
+        }
+    }
+
+    [Fact]
+    public async Task HandlesFailureWritingProtocolError()
+    {
+        using var input = new StringReader("invalid");
+        using var output = new BrokenWriter();
+        Assert.Equal(2, await HostedProtocol.RunScanAsync(input, output));
+        Assert.Equal(1, output.Attempts);
+    }
+
     [Fact]
     public void RoundTripsUsageJournals()
     {
@@ -70,6 +108,17 @@ public sealed class ProtocolTests
         var text = SecurityJson.Serialize(entry);
         Assert.Contains("\"input_tokens\": 200", text);
         Assert.Equal(entry, SecurityJson.Deserialize<OperationTelemetryEvent>(text));
+    }
+
+    private sealed class BrokenWriter : StringWriter
+    {
+        public int Attempts { get; private set; }
+
+        public override Task WriteLineAsync(string? value)
+        {
+            Attempts++;
+            return Task.FromException(new IOException("Disconnected."));
+        }
     }
 
     private sealed class HostInput(StringWriter output, object parameters) : TextReader
